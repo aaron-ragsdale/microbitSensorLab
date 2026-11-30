@@ -48,7 +48,7 @@
     <div class="section-title"><h2>Display</h2></div>
     <label class="control-label" for="windowSelect">Live time window</label>
     <select id="windowSelect"><option value="10">10 seconds</option><option value="20" selected>20 seconds</option><option value="60">60 seconds</option><option value="120">2 minutes</option><option value="0">All available</option></select>
-    <div class="buttonrow"><button id="pauseBtn" class="secondary" disabled>Pause view</button><button id="clearGraphBtn" class="secondary" disabled>Clear graph</button><button id="resetZoomBtn" class="quiet">Reset zoom</button></div>
+    <div class="buttonrow"><button id="clearGraphBtn" class="secondary" disabled>Clear graph</button><button id="resetZoomBtn" class="quiet">Reset zoom</button></div>
     <label class="toggle"><input id="autoScale" type="checkbox" checked> Auto-scale Y axes</label>
     <p class="helper">Use the graph toolbar to zoom, pan, and select a range. Clear graph starts fresh plots and resets the crossing counter without disconnecting. It also leaves an active recording intact. Pausing a view doesn't stop recording.</p>
    </div>
@@ -70,7 +70,9 @@
   </aside>
   <div class="maincol">
    <div class="card graph-card">
-    <div class="section-title"><h2>Live sensor signals</h2><span id="streamStatus" class="tiny">Waiting for data</span></div>
+    <div class="section-title"><h2>Live sensor signals</h2><span id="streamStatus" class="tiny" role="status">Waiting for data</span></div>
+    <div class="live-toolbar"><button id="pauseBtn" class="primary live-toggle" disabled aria-pressed="false">Pause live view</button><span id="liveViewBadge" class="pill" role="status">Waiting for data</span><span class="live-note">Pausing freezes the graphs, not recording.</span></div>
+    <div id="reconnectNotice" class="reconnect-notice" hidden role="alert"><div><strong>Micro:bit disconnected</strong><p>Live readings have stopped. Reconnect to continue. Any captured recording is still available to export.</p></div><button id="reconnectBtn" class="primary">Reconnect micro:bit</button></div>
     <div id="graphStack" class="graph-stack" aria-label="Sensor time-series charts"></div>
     <div id="emptyGraph" class="empty-graph" hidden>Select at least one sensor to show its graph.</div>
    </div>
