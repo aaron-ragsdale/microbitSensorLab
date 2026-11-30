@@ -43,7 +43,16 @@ function selectedSensors(){return [...document.querySelectorAll('[data-sensor]:c
 function sensorForKey(key){return Object.entries(DEF).find(([,item])=>item.keys.includes(key))?.[0];}
 function formatSeconds(ms){const n=Math.max(0,ms/1000);return String(Math.floor(n/60)).padStart(2,'0')+':'+(n%60).toFixed(1).padStart(4,'0');}
 function activeData(){return state.mode==='replay'?state.samples:state.samples;}
+function updateLiveControl(){
+ const ready=state.mode!=='none';
+ $('pauseBtn').disabled=!ready;
+ $('pauseBtn').textContent=state.paused?'▶ Resume live view':'Ⅱ Pause live view';
+ $('pauseBtn').setAttribute('aria-pressed',String(state.paused));
+ $('liveViewBadge').textContent=!ready?'Not live':state.paused?'View paused':state.mode==='replay'?'Replay view':'Live view';
+ $('liveViewBadge').className='pill '+(ready?(state.paused?'paused':'connected'):'');
+}
 function updateReady(){
+ updateLiveControl();
  const ready=state.mode!=='none';
  $('recordBtn').disabled=!ready||state.mode==='replay';
  $('pauseBtn').disabled=!ready;
@@ -184,7 +193,7 @@ async function drawPlots(force=false){
  if(!window.Plotly||rendering)return;
  rendering=true;
  try{
- const source=state.paused&&!force?state.samples.filter(s=>s.time_ms<=state.pausedAt):state.samples;
+ const source=state.paused?state.samples.filter(s=>s.time_ms<=state.pausedAt):state.samples;
  const selected=selectedSensors();
  const last=source.length?source[source.length-1].time_ms/1000:0;
  const win=number($('windowSelect').value,20);
@@ -237,7 +246,7 @@ function clearTimers(){
 }
 function resetData(){
  state.samples=[];state.latest={};state.lastSeen={};state.startClock=timeNow();state.lastThresholdReset=0;state.serviceData=new Set();
- state.paused=false;state.plotTouched=false;$('pauseBtn').textContent='Pause view';
+ state.paused=false;state.plotTouched=false;updateLiveControl();
  renderCount();drawPlots(true);stream('Ready for new data');
 }
 function clearGraph(){
@@ -253,7 +262,7 @@ function clearGraph(){
  state.paused=false;
  state.pausedAt=0;
  state.plotTouched=false;
- $('pauseBtn').textContent='Pause view';
+ updateLiveControl();
  renderCount();
  // Plotly.react may keep previously selected ranges; redraw the chart containers.
  createPlots();
@@ -301,7 +310,7 @@ async function connect(){
  try{
  const device=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'BBC micro:bit'}],optionalServices:[UUID.accelerometer,UUID.magnetometer,UUID.temperature,UUID.uart]});
  state.device=device;const server=await device.gatt.connect();state.server=server;state.mode='bluetooth';state.services=new Set();state.serviceErrors=[];state.uartPackets=0;state.uartBytes=0;state.uartLast='';state.uartSubscribed=false;state.uartHandshake='not sent';
- device.addEventListener('gattserverdisconnected',()=>{if(state.mode==='bluetooth')disconnect(true);});
+ device.addEventListener('gattserverdisconnected',()=>{if(state.mode==='bluetooth'&&state.device===device)disconnect(true);},{once:true});
  async function service(name,callback){
   try{const s=await server.getPrimaryService(UUID[name]);await callback(s);}catch(e){const error=name+': '+e.message;state.serviceErrors.push(error);console.info('Sensor Bluetooth error:',error);}
  }
@@ -363,6 +372,7 @@ async function connect(){
   setServiceMessage();
   // UART may exist without delivering LS packets. Mark channels ready only on valid data.
  });
+ if(state.device!==device||!server.connected)return;
  setServiceMessage();
  setBadge('Connected','connected');
  stat('Connected to '+(device.name||'micro:bit')+'. See Available/Missing services below. Some absent services may require a new HEX.');
@@ -370,20 +380,27 @@ async function connect(){
  updateReady();scheduleDraw();
  if(!state.services.size)stat('Bluetooth connected, but no supported sensor services were found. Flash the firmware in the setup guide.');
  }catch(error){
+  disconnect(false);
   if(error.name!=='NotFoundError')stat('Connection failed: '+error.message);
   else stat('Device selection canceled. You can try again.');
-  disconnect(false);
  }
 }
 function disconnect(unexpected=true){
+ const lost=unexpected&&state.mode==='bluetooth';
+ const server=state.server;
+ state.mode='none';
  if(state.recording)finishRecording();
  clearTimers();state.replaying=false;
  for(const n of state.notifications){try{n.ch.removeEventListener('characteristicvaluechanged',n.handle);n.ch.stopNotifications().catch(()=>{});}catch(_){}}
  state.notifications=[];
- if(state.server?.connected)try{state.server.disconnect();}catch(_){}
+ if(server?.connected)try{server.disconnect();}catch(_){}
  state.device=null;state.server=null;state.mode='none';state.services=new Set();state.serviceErrors=[];state.uartSubscribed=false;uartBuffer='';
- setServiceMessage();setBadge('Not connected');updateReady();
- if(unexpected){stat('Micro:bit disconnected. Any completed recording is still available for export.');stream('Disconnected');}
+ state.paused=false;
+ $('reconnectNotice').hidden=!lost;
+ $('connectBtn').textContent=lost?'Reconnect micro:bit':'Connect micro:bit';
+ setServiceMessage();setBadge(lost?'Connection lost':'Not connected',lost?'lost':'');updateReady();
+ if(lost){stat('Micro:bit disconnected. Reconnect to resume live readings.');stream('Disconnected · reconnect required');}
+ else{stat('Connect a micro:bit or try demo data.');stream('Not connected');}
 }
 function finishRecording(){
  if(!state.recording)return;
@@ -507,7 +524,7 @@ function replay(){
  state.samples=[];state.latest={};state.lastThresholdReset=0;
  let pos=0;const series=state.savedSamples.slice(),t0=series[0].time_ms,begin=timeNow();
  $('replayBtn').textContent='Stop replay';setBadge('Replaying','connected');stat('Playing saved trial; Bluetooth is disconnected.');updateReady();scheduleDraw();
- state.paused=false;state.plotTouched=false;
+ state.paused=false;state.plotTouched=false;updateLiveControl();
  state.replayTimer=setInterval(()=>{
   const elapsed=timeNow()-begin;
   while(pos<series.length&&series[pos].time_ms-t0<=elapsed){state.samples.push({...series[pos],time_ms:series[pos].time_ms-t0});pos++;}
@@ -518,13 +535,13 @@ function replay(){
 function resetCounter(){state.lastThresholdReset=state.samples.length?state.samples[state.samples.length-1].time_ms:0;renderCount();}
 function init(){
  refreshSignalSelect();updateReady();createPlots();
- $('connectBtn').onclick=connect;$('demoBtn').onclick=demo;$('disconnectBtn').onclick=()=>{disconnect(true);};
+ $('connectBtn').onclick=connect;$('reconnectBtn').onclick=connect;$('demoBtn').onclick=demo;$('disconnectBtn').onclick=()=>{disconnect(false);};
  $('sensorOptions').addEventListener('change',createPlots);
  $('windowSelect').onchange=()=>{state.plotTouched=false;drawPlots(true)};
  $('autoScale').onchange=()=>{state.plotTouched=false;drawPlots(true)};
  $('resetZoomBtn').onclick=()=>{state.plotTouched=false;createPlots();};
  $('clearGraphBtn').onclick=clearGraph;
- $('pauseBtn').onclick=()=>{state.paused=!state.paused;state.pausedAt=state.samples.at(-1)?.time_ms??0;$('pauseBtn').textContent=state.paused?'Resume view':'Pause view';if(!state.paused)drawPlots(true);};
+ $('pauseBtn').onclick=()=>{state.paused=!state.paused;state.pausedAt=state.samples.at(-1)?.time_ms??0;updateLiveControl();if(!state.paused)drawPlots(true);};
  $('signalSelect').onchange=()=>{
   SETTINGS.signal=$('signalSelect').value;
   const unit=DEF[sensorForKey(SETTINGS.signal)]?.unit||'';$('thresholdUnit').textContent=unit;
